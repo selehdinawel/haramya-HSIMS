@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  html.dark body {
+    background-color: #020617;
+    color: #f1f5f9;
+    color-scheme: dark;
+  }
+
+  html.dark input,
+  html.dark select,
+  html.dark textarea {
+    background-color: #0f172a;
+    border-color: #334155;
+    color: #f1f5f9;
+  }
+
+  html.dark input::placeholder,
+  html.dark textarea::placeholder {
+    color: #64748b;
+  }
+}
+
+/* Zero-specificity dark mode fallbacks so explicit dark:* utilities always take precedence */
+:where(html.dark) .bg-white {
+  background-color: #0f172a;
+}
+:where(html.dark) .bg-slate-50 {
+  background-color: #1e293b;
+}
+:where(html.dark) .bg-slate-100 {
+  background-color: #1e293b;
+}
+:where(html.dark) .border-slate-200,
+:where(html.dark) .border-slate-100,
+:where(html.dark) .border-slate-300 {
+  border-color: #334155;
+}
+:where(html.dark) .divide-slate-200 > :not(:last-child),
+:where(html.dark) .divide-slate-100 > :not(:last-child) {
+  border-color: #1e293b;
+}
+:where(html.dark) .text-slate-900 {
+  color: #f8fafc;
+}
+:where(html.dark) .text-slate-800 {
+  color: #e2e8f0;
+}
+:where(html.dark) .text-slate-700 {
+  color: #cbd5e1;
+}
+:where(html.dark) .text-slate-600 {
+  color: #94a3b8;
+}
+:where(html.dark) .text-slate-500 {
+  color: #94a3b8;
+}
+:where(html.dark) .hover\:bg-slate-50:hover,
+:where(html.dark) .hover\:bg-slate-50\/70:hover,
+:where(html.dark) .hover\:bg-slate-100:hover {
+  background-color: #1e293b;
+}
+
+/* Subtle custom scrollbar for clinical tables and sidebars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
