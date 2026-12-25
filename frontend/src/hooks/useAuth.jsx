@@ -1,4 +1,3 @@
-
 import React, {
   createContext,
   useContext,
@@ -30,6 +29,7 @@ export function AuthProvider({
   initialUser = null,
 }) {
   const [userId, setUserId] = useState(() => {
+    if (isSupabaseConfigured) return null;
     if (initialUser) return initialUser.user_id;
 
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -40,59 +40,102 @@ export function AuthProvider({
   });
 
   const [supabaseUser, setSupabaseUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(
+    Boolean(isSupabaseConfigured && supabase)
+  );
   const [authError, setAuthError] = useState(null);
   const [, setTick] = useState(0);
 
-  // Subscribe to local store changes
   useEffect(() => {
     const unsub = store.subscribe(() => {
       setTick((t) => t + 1);
     });
-
     return unsub;
   }, [store]);
 
-  // Restore Supabase session
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
+      setAuthLoading(false);
       return undefined;
     }
 
     let active = true;
 
-    const loadSession = async () => {
-      const { data, error } = await supabase.auth.getSession();
-
-      if (!active || error || !data?.session?.user) return;
-
-      const u = data.session.user;
-
-      const { data: profile } = await supabase
+    const fetchProfile = async (authUser) => {
+      const { data: profile, error } = await supabase
         .from('profiles')
         .select(
           'user_id, full_name, email, department, is_active, user_roles!user_roles_user_id_fkey(roles(role_code))'
         )
-        .eq('user_id', u.id)
+        .eq('user_id', authUser.id)
         .single();
 
-      if (profile && active) {
-        setSupabaseUser({
-          ...profile,
-          roles: (profile.user_roles || [])
-            .map((ur) => ur.roles?.role_code)
-            .filter(Boolean),
-        });
+      if (!active) return null;
+
+      if (error || !profile) {
+        return null;
+      }
+
+      return {
+        ...profile,
+        roles: (profile.user_roles || [])
+          .map((ur) => ur.roles?.role_code)
+          .filter(Boolean),
+      };
+    };
+
+    const loadSession = async () => {
+      setAuthLoading(true);
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (!active) return;
+
+        if (error || !data?.session?.user) {
+          setSupabaseUser(null);
+          return;
+        }
+
+        const mapped = await fetchProfile(data.session.user);
+        if (!active) return;
+
+        if (!mapped || !mapped.is_active) {
+          await supabase.auth.signOut();
+          setSupabaseUser(null);
+          return;
+        }
+
+        setSupabaseUser(mapped);
+      } finally {
+        if (active) setAuthLoading(false);
       }
     };
 
     loadSession();
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      async (_event, session) => {
         if (!active) return;
 
-        if (!session) {
+        if (!session?.user) {
           setSupabaseUser(null);
+          setAuthLoading(false);
+          return;
+        }
+
+        setAuthLoading(true);
+        try {
+          const mapped = await fetchProfile(session.user);
+          if (!active) return;
+
+          if (!mapped || !mapped.is_active) {
+            await supabase.auth.signOut();
+            setSupabaseUser(null);
+            return;
+          }
+
+          setSupabaseUser(mapped);
+        } finally {
+          if (active) setAuthLoading(false);
         }
       }
     );
@@ -103,9 +146,9 @@ export function AuthProvider({
     };
   }, []);
 
-  // Current authenticated user
+  // Strict separation: Supabase mode NEVER falls back to local sandbox store
   const currentUser = useMemo(() => {
-    if (isSupabaseConfigured && supabaseUser) {
+    if (isSupabaseConfigured) {
       return supabaseUser;
     }
 
@@ -120,7 +163,6 @@ export function AuthProvider({
     return store.getStaffById(userId);
   }, [supabaseUser, initialUser, userId, store]);
 
-  // Login
   const loginWithEmail = async (email, password = '') => {
     setAuthError(null);
 
@@ -145,11 +187,9 @@ export function AuthProvider({
 
       if (profErr || !profile || !profile.is_active) {
         await supabase.auth.signOut();
-
         const err = new Error(
           'Account is inactive or not provisioned in HSIMS.'
         );
-
         setAuthError(err.message);
         throw err;
       }
@@ -162,26 +202,19 @@ export function AuthProvider({
       };
 
       setSupabaseUser(mapped);
-
       return mapped;
     }
 
-    // Local Sandbox authentication
     const staff = store.authenticateByEmail(email);
-
     setUserId(staff.user_id);
 
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(
-        AUTH_SESSION_KEY,
-        staff.user_id
-      );
+      window.localStorage.setItem(AUTH_SESSION_KEY, staff.user_id);
     }
 
     return staff;
   };
 
-  // Request password reset email
   const requestPasswordReset = async (email) => {
     setAuthError(null);
 
@@ -189,24 +222,19 @@ export function AuthProvider({
       const err = new Error(
         'Password recovery is not available in Local Sandbox mode.'
       );
-
       setAuthError(err.message);
       throw err;
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-
     if (!normalizedEmail) {
       throw new Error('Please enter your registered email address.');
     }
 
     const redirectTo = `${window.location.origin}/reset-password`;
-
     const { error } = await supabase.auth.resetPasswordForEmail(
       normalizedEmail,
-      {
-        redirectTo,
-      }
+      { redirectTo }
     );
 
     if (error) {
@@ -217,7 +245,6 @@ export function AuthProvider({
     return true;
   };
 
-  // Update password after password recovery
   const updatePassword = async (newPassword) => {
     setAuthError(null);
 
@@ -225,15 +252,12 @@ export function AuthProvider({
       const err = new Error(
         'Password update is not available in Local Sandbox mode.'
       );
-
       setAuthError(err.message);
       throw err;
     }
 
     if (!newPassword || newPassword.length < 8) {
-      throw new Error(
-        'Password must contain at least 8 characters.'
-      );
+      throw new Error('Password must contain at least 8 characters.');
     }
 
     const { data, error } = await supabase.auth.updateUser({
@@ -248,18 +272,15 @@ export function AuthProvider({
     return data.user;
   };
 
-  // Logout
   const logout = async () => {
     setAuthError(null);
 
     if (isSupabaseConfigured && supabase) {
       const { error } = await supabase.auth.signOut();
-
       if (error) {
         setAuthError(error.message);
         throw error;
       }
-
       setSupabaseUser(null);
     }
 
@@ -270,31 +291,20 @@ export function AuthProvider({
     }
   };
 
-  // Authentication context
   const value = {
     user: currentUser,
-
-    isAuthenticated: isActiveUser(currentUser),
-
-    isDeactivated: Boolean(
-      currentUser && !currentUser.is_active
-    ),
-
+    isAuthenticated: !authLoading && isActiveUser(currentUser),
+    isDeactivated: Boolean(currentUser && !currentUser.is_active),
+    authLoading,
     isSupabaseMode: isSupabaseConfigured,
-
     authError,
-
     loginWithEmail,
     requestPasswordReset,
     updatePassword,
     logout,
-
     can: (permission) => canAccess(currentUser, permission),
-
     hasRole: (code) => hasRole(currentUser, code),
-
     hasAnyRole: (codes) => hasAnyRole(currentUser, codes),
-
     store,
   };
 
@@ -305,15 +315,10 @@ export function AuthProvider({
   );
 }
 
-// Custom authentication hook
 export function useAuth() {
   const ctx = useContext(AuthContext);
-
   if (!ctx) {
-    throw new Error(
-      'useAuth must be used inside AuthProvider'
-    );
+    throw new Error('useAuth must be used inside AuthProvider');
   }
-
   return ctx;
 }
